@@ -130,7 +130,10 @@ async def stream_technical_investigation(
 
     async def event_generator():
         try:
-            async for event in research_workflow.stream_investigation(query=payload.query):
+            async for event in research_workflow.stream_investigation(
+                query=payload.query,
+                failure_config=payload.failure_injection,
+            ):
                 yield f"data: {json.dumps(event)}\n\n"
         except Exception as e:
             logger.exception("stream_generator_failed", error=str(e))

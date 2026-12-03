@@ -24,6 +24,10 @@ from langgraph.graph.state import CompiledStateGraph
 from langgraph.prebuilt import create_react_agent
 
 from app.core.config import settings
+from app.core.langgraph.failure_injector import (
+    FailureInjectionError,
+    FailureInjector,
+)
 from app.core.langgraph.tools.research import AGENT_TOOLS
 from app.core.logging import logger
 from app.core.metrics import (
@@ -31,7 +35,6 @@ from app.core.metrics import (
     agent_queries_total,
     agent_response_time_seconds,
     agent_sources_discovered_total,
-    agent_tokens_total,
 )
 from app.core.observability import langfuse_callback_handler
 from app.core.prompts import (
@@ -149,10 +152,16 @@ class ResearchAgentWorkflow:
     async def _execute_agent(self, state: ResearchState | dict[str, Any], config: RunnableConfig) -> dict[str, Any]:
         """Execute the LangGraph ReAct agent with 4 tools and extract cited resources."""
         query = state.get("query", "") if isinstance(state, dict) else state.query
+        failure_config = state.get("failure_config") if isinstance(state, dict) else state.failure_config
         logger.info("execute_agent_started", query=query)
 
+        tokens = FailureInjector.set_active_config(failure_config)
         try:
-            callbacks = [langfuse_callback_handler] if settings.LANGFUSE_TRACING_ENABLED else []
+            node_failure = FailureInjector.should_inject_node_failure("execute_agent", failure_config)
+            if node_failure:
+                raise FailureInjectionError(f"Injected node failure '{node_failure}' at execute_agent")
+
+            callbacks: list[BaseCallbackHandler] = [langfuse_callback_handler] if settings.LANGFUSE_TRACING_ENABLED else []
             agent_config: RunnableConfig = {
                 "callbacks": callbacks,
                 "metadata": {
@@ -202,6 +211,8 @@ class ResearchAgentWorkflow:
                 "status": "degraded",
                 "error": str(e),
             }
+        finally:
+            FailureInjector.reset_active_config(tokens)
 
     async def _generate_report(self, state: ResearchState | dict[str, Any], config: RunnableConfig) -> dict[str, Any]:
         """Synthesize the final technical report or direct response, always citing sources."""
@@ -210,10 +221,15 @@ class ResearchAgentWorkflow:
         sources_cited = state.get("sources_cited", []) if isinstance(state, dict) else state.sources_cited
         agent_output = state.get("agent_output") if isinstance(state, dict) else state.agent_output
         status = state.get("status", "completed") if isinstance(state, dict) else state.status
+        failure_config = state.get("failure_config") if isinstance(state, dict) else state.failure_config
 
         logger.info("generate_report_started", next_node=next_node, sources_count=len(sources_cited))
 
         try:
+            node_failure = FailureInjector.should_inject_node_failure("generate_report", failure_config)
+            if node_failure:
+                raise FailureInjectionError(f"Injected node failure '{node_failure}' at generate_report")
+
             if next_node == "generate_report":
                 # Direct response for simple query or greeting
                 system_msg = SystemMessage(content=SIMPLE_ANSWER_PROMPT)
@@ -337,18 +353,20 @@ class ResearchAgentWorkflow:
         self,
         query: str,
         session_id: Optional[str] = None,
+        failure_config: Optional[Any] = None,
     ) -> AsyncGenerator[dict[str, Any], None]:
         """Stream node transitions, tool activity, and the final report in real time for UI display.
 
         Args:
             query: The user inquiry.
             session_id: Optional session ID.
+            failure_config: Optional failure configuration.
 
         Yields:
             Dictionaries representing real-time execution events.
         """
         graph = self.create_graph()
-        initial_state = ResearchState(query=query)
+        initial_state = ResearchState(query=query, failure_config=failure_config)
 
         callbacks: list[BaseCallbackHandler] = [langfuse_callback_handler] if settings.LANGFUSE_TRACING_ENABLED else []
         thread_id = session_id or f"research_{uuid.uuid4().hex[:12]}"

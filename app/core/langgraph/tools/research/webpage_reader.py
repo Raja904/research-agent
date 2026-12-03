@@ -311,6 +311,10 @@ async def fetch_multiple_webpages(
     for url, res in zip(unique_urls, raw_results, strict=True):
         if isinstance(res, BaseException):
             outputs.append({"url": url, "error": str(res)})
+        elif not isinstance(res, dict) or not res:
+            outputs.append({"url": url, "error": "Empty response fetching webpage. Please retry once if transient."})
+        elif "error" in res:
+            outputs.append({"url": url, "error": str(res["error"])})
         else:
             outputs.append(res)
     return outputs

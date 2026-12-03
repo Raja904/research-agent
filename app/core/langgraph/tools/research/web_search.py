@@ -190,6 +190,8 @@ async def execute_web_search(
 
     try:
         results = await FailureInjector.maybe_intercept_tool("web_search", failure_config, _run)
+        if isinstance(results, dict):
+            raise FailureInjectionError(str(results.get("error", "Unexpected dict payload from web_search")))
         logger.info("web_search_completed", result_count=len(results))
         return results
     except Exception as e:
@@ -216,7 +218,7 @@ async def web_search_tool(queries: list[str]) -> str:
         results = await execute_web_search(queries=capped_queries, max_results_per_query=5)
         research_tool_calls_total.labels(tool="web_search", status="success").inc()
         if not results:
-            return "No search results found."
+            return "No search results found. Please retry once if this was a transient empty response."
 
         grouped: dict[str, list[dict[str, Any]]] = {q: [] for q in capped_queries}
         for item in results:
