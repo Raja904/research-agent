@@ -13,6 +13,7 @@ from app.core.langgraph.tools.research.web_search import (
     web_search_tool,
 )
 from app.core.langgraph.tools.research.webpage_reader import (
+    fetch_multiple_webpages,
     fetch_webpage_content,
     fetch_webpage_tool,
 )
@@ -27,6 +28,7 @@ AGENT_TOOLS = [
 
 __all__ = [
     "execute_web_search",
+    "fetch_multiple_webpages",
     "fetch_webpage_content",
     "inspect_github_repo",
     "fetch_github_file",
